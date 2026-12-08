@@ -1,0 +1,9 @@
+{
+  "id": "rl-training-graph",
+  "name": "RL Training Graph",
+  "version": "1.0.0",
+  "minAppVersion": "1.4.0",
+  "description": "Node-based reinforcement learning training improvement tracker with inline weights, automatic modification timestamps, and flexible relationship editing.",
+  "author": "Custom",
+  "isDesktopOnly": false
+}
