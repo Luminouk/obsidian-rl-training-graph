@@ -802,6 +802,8 @@ class RLTrainingGraphView extends TextFileView {
         this.cancelConnecting();
         return;
       }
+      // Always stop propagation to canvas so text drag-selection inside inputs/textareas is never interfered with
+      e.stopPropagation();
       this.selectNode(node.id);
     });
 
