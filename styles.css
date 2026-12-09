@@ -548,8 +548,14 @@
   position: relative;
   border-radius: 5px;
   overflow: hidden;
-  border: 1px solid var(--background-modifier-border);
+  border: 1.5px solid var(--background-modifier-border);
   background-color: var(--background-secondary);
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.rlg-node-img-item.rlg-img-selected {
+  border-color: var(--interactive-accent);
+  box-shadow: 0 0 0 2px var(--interactive-accent);
 }
 
 .rlg-node-img-item img {
@@ -557,7 +563,7 @@
   width: 100%;
   max-height: 150px;
   object-fit: cover;
-  cursor: zoom-in;
+  cursor: pointer;
 }
 
 .rlg-node-img-actions {

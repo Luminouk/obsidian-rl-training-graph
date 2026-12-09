@@ -235,6 +235,7 @@ class RLTrainingGraphView extends TextFileView {
     this.graphData = createEmptyGraph();
     this.selectedNodeId = null;
     this.selectedEdgeId = null;
+    this.selectedImage = null;
     this.searchQuery = "";
     this.statusFilter = "all";
 
@@ -716,6 +717,9 @@ class RLTrainingGraphView extends TextFileView {
   // --- Selection ---
 
   selectNode(nodeId) {
+    if (this.selectedImage && this.selectedImage.nodeId !== nodeId) {
+      this.selectImage(null);
+    }
     if (this.selectedNodeId === nodeId && !this.selectedEdgeId) return;
     this.selectedNodeId = nodeId;
     if (nodeId) {
@@ -726,6 +730,20 @@ class RLTrainingGraphView extends TextFileView {
       el.toggleClass("rlg-node-selected", id === nodeId);
     });
     this.updateEdgeSelectionClasses();
+  }
+
+  selectImage(info) {
+    if (this.selectedImage && this.selectedImage.itemEl) {
+      this.selectedImage.itemEl.removeClass("rlg-img-selected");
+    }
+    this.selectedImage = info || null;
+    if (this.selectedImage && this.selectedImage.itemEl) {
+      this.selectedImage.itemEl.addClass("rlg-img-selected");
+      this.selectNode(this.selectedImage.nodeId);
+      if (document.activeElement && document.activeElement.blur) {
+        document.activeElement.blur();
+      }
+    }
   }
 
   selectEdge(edgeId) {
@@ -1067,26 +1085,69 @@ class RLTrainingGraphView extends TextFileView {
     const list = Array.isArray(node.images) ? node.images : [];
     list.forEach((imgPath, idx) => {
       const item = containerEl.createDiv({ cls: "rlg-node-img-item" });
+      if (
+        this.selectedImage &&
+        this.selectedImage.nodeId === node.id &&
+        this.selectedImage.idx === idx
+      ) {
+        item.addClass("rlg-img-selected");
+        this.selectedImage.itemEl = item;
+      }
       const img = item.createEl("img", {
         attr: { src: this.getVaultImageSrc(imgPath), alt: imgPath }
       });
-      img.title = "点击放大预览，右键可复制图片 (" + imgPath + ")";
+      img.title = "单击选中（右键复制 / Ctrl+C），双击放大预览";
       img.addEventListener("load", () => {
         this.renderEdges();
       });
-      img.addEventListener("click", (e) => {
+
+      const selectThisImage = () => {
+        this.selectImage({
+          nodeId: node.id,
+          idx,
+          imgPath,
+          imgEl: img,
+          itemEl: item
+        });
+      };
+
+      const removeThisImage = () => {
+        if (this.selectedImage && this.selectedImage.nodeId === node.id) {
+          this.selectImage(null);
+        }
+        node.images.splice(idx, 1);
+        this.renderNodeImages(node, containerEl);
+        this.touchNode(node);
+        requestAnimationFrame(() => this.renderEdges());
+      };
+
+      item.addEventListener("click", (e) => {
         e.stopPropagation();
+        selectThisImage();
+      });
+
+      item.addEventListener("dblclick", (e) => {
+        e.stopPropagation();
+        selectThisImage();
         this.openImageLightbox(img.src, imgPath, img);
       });
-      img.addEventListener("contextmenu", (e) => {
+
+      item.addEventListener("contextmenu", (e) => {
         e.preventDefault();
         e.stopPropagation();
+        selectThisImage();
         const menu = new Menu();
         menu.addItem((mi) =>
           mi
-            .setTitle("复制图片")
+            .setTitle("复制")
             .setIcon("copy")
             .onClick(() => this.copyVaultImageToClipboard(imgPath, img))
+        );
+        menu.addItem((mi) =>
+          mi
+            .setTitle("放大预览")
+            .setIcon("maximize-2")
+            .onClick(() => this.openImageLightbox(img.src, imgPath, img))
         );
         menu.addItem((mi) =>
           mi
@@ -1102,12 +1163,7 @@ class RLTrainingGraphView extends TextFileView {
           mi
             .setTitle("从节点移除图片")
             .setIcon("trash")
-            .onClick(() => {
-              node.images.splice(idx, 1);
-              this.renderNodeImages(node, containerEl);
-              this.touchNode(node);
-              requestAnimationFrame(() => this.renderEdges());
-            })
+            .onClick(removeThisImage)
         );
         menu.showAtMouseEvent(e);
       });
@@ -1128,10 +1184,7 @@ class RLTrainingGraphView extends TextFileView {
       delBtn.title = "从节点移除图片（保留原文件）";
       delBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        node.images.splice(idx, 1);
-        this.renderNodeImages(node, containerEl);
-        this.touchNode(node);
-        requestAnimationFrame(() => this.renderEdges());
+        removeThisImage();
       });
     });
   }
@@ -1187,6 +1240,18 @@ class RLTrainingGraphView extends TextFileView {
     const overlay = document.body.createDiv({ cls: "rlg-lightbox" });
     const fullImg = overlay.createEl("img", { attr: { src } });
     fullImg.addEventListener("click", (e) => e.stopPropagation());
+    fullImg.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const menu = new Menu();
+      menu.addItem((mi) =>
+        mi
+          .setTitle("复制")
+          .setIcon("copy")
+          .onClick(() => this.copyVaultImageToClipboard(imgPath, fullImg || imgEl))
+      );
+      menu.showAtMouseEvent(e);
+    });
 
     const bar = overlay.createDiv({ cls: "rlg-lightbox-bar" });
     const copyBtn = bar.createEl("button", { cls: "rlg-lightbox-btn", text: "复制图片 (Ctrl+C)" });
@@ -1740,6 +1805,10 @@ class RLTrainingGraphView extends TextFileView {
         this.cancelConnecting();
         return;
       }
+      if (this.selectedImage) {
+        this.selectImage(null);
+        return;
+      }
       if (this.selectedEdgeId) {
         this.selectEdge(null);
         return;
@@ -1754,6 +1823,26 @@ class RLTrainingGraphView extends TextFileView {
         active.tagName === "SELECT" ||
         active.isContentEditable);
     if (isTyping) return;
+
+    if ((e.ctrlKey || e.metaKey) && (e.key === "c" || e.key === "C") && this.selectedImage) {
+      e.preventDefault();
+      this.copyVaultImageToClipboard(this.selectedImage.imgPath, this.selectedImage.imgEl);
+      return;
+    }
+
+    if ((e.key === "Delete" || e.key === "Backspace") && this.selectedImage) {
+      e.preventDefault();
+      const imgNode = this.getNode(this.selectedImage.nodeId);
+      const delIdx = this.selectedImage.idx;
+      this.selectImage(null);
+      if (imgNode && Array.isArray(imgNode.images)) {
+        imgNode.images.splice(delIdx, 1);
+        this.renderNodeImages(imgNode);
+        this.touchNode(imgNode);
+        requestAnimationFrame(() => this.renderEdges());
+      }
+      return;
+    }
 
     if (e.key === "Tab" && this.selectedNodeId) {
       e.preventDefault();
