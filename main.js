@@ -1,6 +1,6 @@
 "use strict";
 
-const { Plugin, TextFileView, Notice, Modal, Setting, TFolder } = require("obsidian");
+const { Plugin, TextFileView, Notice, Modal, Setting, TFolder, Menu } = require("obsidian");
 
 const VIEW_TYPE_RL_GRAPH = "rl-training-graph-view";
 const FILE_EXTENSION = "rlgraph";
@@ -1070,16 +1070,61 @@ class RLTrainingGraphView extends TextFileView {
       const img = item.createEl("img", {
         attr: { src: this.getVaultImageSrc(imgPath), alt: imgPath }
       });
-      img.title = "点击放大预览 (" + imgPath + ")";
+      img.title = "点击放大预览，右键可复制图片 (" + imgPath + ")";
       img.addEventListener("load", () => {
         this.renderEdges();
       });
       img.addEventListener("click", (e) => {
         e.stopPropagation();
-        this.openImageLightbox(img.src);
+        this.openImageLightbox(img.src, imgPath, img);
+      });
+      img.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const menu = new Menu();
+        menu.addItem((mi) =>
+          mi
+            .setTitle("复制图片")
+            .setIcon("copy")
+            .onClick(() => this.copyVaultImageToClipboard(imgPath, img))
+        );
+        menu.addItem((mi) =>
+          mi
+            .setTitle("复制 Markdown 嵌入链接")
+            .setIcon("link")
+            .onClick(async () => {
+              await navigator.clipboard.writeText(`![[${imgPath}]]`);
+              new Notice("已复制图片链接", 1600);
+            })
+        );
+        menu.addSeparator();
+        menu.addItem((mi) =>
+          mi
+            .setTitle("从节点移除图片")
+            .setIcon("trash")
+            .onClick(() => {
+              node.images.splice(idx, 1);
+              this.renderNodeImages(node, containerEl);
+              this.touchNode(node);
+              requestAnimationFrame(() => this.renderEdges());
+            })
+        );
+        menu.showAtMouseEvent(e);
       });
 
-      const delBtn = item.createEl("button", { cls: "rlg-node-img-del", text: "×" });
+      const imgActions = item.createDiv({ cls: "rlg-node-img-actions" });
+
+      const copyBtn = imgActions.createEl("button", { cls: "rlg-node-img-btn", text: "⧉" });
+      copyBtn.title = "复制图片到剪贴板";
+      copyBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.copyVaultImageToClipboard(imgPath, img);
+      });
+
+      const delBtn = imgActions.createEl("button", {
+        cls: "rlg-node-img-btn rlg-node-img-del",
+        text: "×"
+      });
       delBtn.title = "从节点移除图片（保留原文件）";
       delBtn.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -1091,18 +1136,85 @@ class RLTrainingGraphView extends TextFileView {
     });
   }
 
-  openImageLightbox(src) {
+  async copyVaultImageToClipboard(imgPath, imgEl) {
+    try {
+      // 1. Prefer Electron native clipboard on desktop for instant lossless copy
+      let electronMod = null;
+      try {
+        electronMod = require("electron");
+      } catch (_) {
+        electronMod = null;
+      }
+      if (electronMod && electronMod.clipboard && electronMod.nativeImage) {
+        const file = this.app.vault.getAbstractFileByPath(imgPath);
+        const buf = file
+          ? await this.app.vault.readBinary(file)
+          : await this.app.vault.adapter.readBinary(imgPath);
+        const nativeImg = electronMod.nativeImage.createFromBuffer(Buffer.from(buf));
+        if (nativeImg && !nativeImg.isEmpty()) {
+          electronMod.clipboard.writeImage(nativeImg);
+          new Notice("已复制图片到剪贴板", 1800);
+          return;
+        }
+      }
+
+      // 2. Fallback: Web Clipboard API (encode as PNG via offscreen canvas)
+      const sourceImg = imgEl && imgEl.complete && imgEl.naturalWidth > 0 ? imgEl : await new Promise((resolve, reject) => {
+        const tmp = new Image();
+        tmp.crossOrigin = "anonymous";
+        tmp.onload = () => resolve(tmp);
+        tmp.onerror = reject;
+        tmp.src = this.getVaultImageSrc(imgPath);
+      });
+
+      const canvas = document.createElement("canvas");
+      canvas.width = sourceImg.naturalWidth;
+      canvas.height = sourceImg.naturalHeight;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(sourceImg, 0, 0);
+      const pngBlob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!pngBlob) throw new Error("Failed to encode PNG");
+
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]);
+      new Notice("已复制图片到剪贴板", 1800);
+    } catch (err) {
+      console.error("RL Training Graph: copy image failed", err);
+      new Notice("复制图片失败，请查看控制台日志");
+    }
+  }
+
+  openImageLightbox(src, imgPath, imgEl) {
     const overlay = document.body.createDiv({ cls: "rlg-lightbox" });
-    overlay.createEl("img", { attr: { src } });
+    const fullImg = overlay.createEl("img", { attr: { src } });
+    fullImg.addEventListener("click", (e) => e.stopPropagation());
+
+    const bar = overlay.createDiv({ cls: "rlg-lightbox-bar" });
+    const copyBtn = bar.createEl("button", { cls: "rlg-lightbox-btn", text: "复制图片 (Ctrl+C)" });
+    copyBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.copyVaultImageToClipboard(imgPath, fullImg || imgEl);
+    });
+    const closeBtn = bar.createEl("button", { cls: "rlg-lightbox-btn", text: "关闭 (Esc)" });
+
     const close = () => {
       overlay.remove();
-      window.removeEventListener("keydown", onEsc);
+      window.removeEventListener("keydown", onKeyDown);
     };
-    const onEsc = (evt) => {
-      if (evt.key === "Escape") close();
+    closeBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      close();
+    });
+
+    const onKeyDown = (evt) => {
+      if (evt.key === "Escape") {
+        close();
+      } else if ((evt.ctrlKey || evt.metaKey) && (evt.key === "c" || evt.key === "C")) {
+        evt.preventDefault();
+        this.copyVaultImageToClipboard(imgPath, fullImg || imgEl);
+      }
     };
     overlay.addEventListener("click", close);
-    window.addEventListener("keydown", onEsc);
+    window.addEventListener("keydown", onKeyDown);
   }
 
   async saveImageBlobToVault(blob) {
